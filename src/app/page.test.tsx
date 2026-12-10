@@ -83,4 +83,31 @@ describe('WorkoutTimer page', () => {
     // Header from PeriodicTab should be visible
     expect(await screen.findByText('⏰ 办公间歇拉伸')).toBeInTheDocument();
   });
+
+  it('moves focus between tabs without changing the active timer mode', async () => {
+    localStorage.setItem('disclaimerAgreed', 'true');
+    render(<WorkoutTimer />);
+    await screen.findByText('💪 灵动健身 (FlexWorkout)');
+
+    const workout = screen.getByRole('tab', { name: '专注锻炼' });
+    const periodic = screen.getByRole('tab', { name: '间歇拉伸' });
+    expect(workout.tabIndex).toBe(0);
+    expect(periodic.tabIndex).toBe(-1);
+
+    act(() => workout.focus());
+    fireEvent.keyDown(workout, { key: 'ArrowLeft' });
+    expect(periodic).toHaveFocus();
+    expect(periodic.tabIndex).toBe(0);
+    expect(workout.tabIndex).toBe(-1);
+    expect(workout).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.keyDown(periodic, { key: 'Home' });
+    expect(workout).toHaveFocus();
+    fireEvent.keyDown(workout, { key: 'End' });
+    expect(periodic).toHaveFocus();
+
+    act(() => periodic.blur());
+    expect(workout.tabIndex).toBe(0);
+    expect(periodic.tabIndex).toBe(-1);
+  });
 });

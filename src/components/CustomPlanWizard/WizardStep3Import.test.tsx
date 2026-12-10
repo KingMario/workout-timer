@@ -13,6 +13,7 @@ describe('WizardStep3Import', () => {
         setPlanTitle={mockSetPlanTitle}
         jsonInput=""
         setJsonInput={mockSetJsonInput}
+        error={null}
       />,
     );
 
@@ -29,6 +30,7 @@ describe('WizardStep3Import', () => {
         setPlanTitle={mockSetPlanTitle}
         jsonInput=""
         setJsonInput={mockSetJsonInput}
+        error={null}
       />,
     );
 

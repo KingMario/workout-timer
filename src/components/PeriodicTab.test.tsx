@@ -59,13 +59,6 @@ class AudioMock {
     this.listeners.delete(event);
   }
 }
-// Backwards-compat helper for tests that still use getByTitle
-// Avoid using `any` to satisfy @typescript-eslint/no-explicit-any
-type ScreenWithGetByTitle = typeof screen & {
-  getByTitle: (t: string) => HTMLElement;
-};
-(screen as unknown as ScreenWithGetByTitle).getByTitle = (t: string) =>
-  screen.getByRole('button', { name: new RegExp(t) });
 
 describe('PeriodicTab', () => {
   beforeEach(() => {
@@ -224,5 +217,26 @@ describe('PeriodicTab', () => {
       '/audio/built-in-plans/yunxi/periodic-break-end.mp3',
     );
     expect(mockSpeak).not.toHaveBeenCalled();
+  });
+
+  it('catches up after a background delay and gives the resumed break step its full duration', async () => {
+    await act(async () => {
+      render(<PeriodicTab initialTimeLeftSeconds={10} initialIsRunning />);
+    });
+
+    await act(async () => {
+      vi.setSystemTime(Date.now() + 60_000);
+      fireEvent(document, new Event('visibilitychange'));
+    });
+    expect(screen.getByText(/正在休息 \(1\/3\)/)).toBeInTheDocument();
+
+    await act(async () => {
+      vi.advanceTimersByTime(29_000);
+    });
+    expect(screen.getByText(/正在休息 \(1\/3\)/)).toBeInTheDocument();
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByText(/正在休息 \(2\/3\)/)).toBeInTheDocument();
   });
 });

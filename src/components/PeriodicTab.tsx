@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { useCountdown } from '../hooks/useCountdown';
 import useAudio, { type SpeechSegment } from '../hooks/useAudio';
 import { BREAK_PLAN } from '../schemas/break-plan';
 import { getBuiltInAudioAssetPath } from '../schemas/built-in-plan-audio';
@@ -71,9 +72,6 @@ export default function PeriodicTab({
 }: PeriodicTabProps = {}) {
   const defaultInterval = initialIntervalMinutes ?? 30;
   const [periodicInterval, setPeriodicInterval] = useState(defaultInterval);
-  const [periodicTimeLeft, setPeriodicTimeLeft] = useState(
-    initialTimeLeftSeconds ?? defaultInterval * 60,
-  );
   const [isPeriodicRunning, setIsPeriodicRunning] = useState(
     initialIsRunning ?? false,
   );
@@ -90,7 +88,6 @@ export default function PeriodicTab({
     WorkoutPlan[number]['steps']
   >([]);
   const [activeBreakIdx, setActiveBreakIdx] = useState(0);
-  const [breakStepTimeLeft, setBreakStepTimeLeft] = useState(0);
   const [isBreakActive, setIsBreakActive] = useState(false);
   const {
     initAudio,
@@ -103,19 +100,27 @@ export default function PeriodicTab({
     enableNoSleep,
     disableNoSleep,
   } = useAudio(true);
-  const periodicTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const breakStepTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const [periodicTimeLeft, resetPeriodicCountdown] = useCountdown(
+    initialTimeLeftSeconds ?? defaultInterval * 60,
+    isPeriodicRunning && !isBreakActive,
+    triggerPeriodicBreak,
+  );
+  const [breakStepTimeLeft, resetBreakCountdown] = useCountdown(
+    0,
+    isPeriodicRunning && isBreakActive,
+    handleNextBreakStep,
+  );
 
   useEffect(() => {
     // ensure audio is available when component mounts
     initAudio();
   }, [initAudio]);
 
-  const handleNextBreakStep = useCallback(() => {
+  function handleNextBreakStep() {
     if (activeBreakIdx < 2) {
       const nextIdx = activeBreakIdx + 1;
       setActiveBreakIdx(nextIdx);
-      setBreakStepTimeLeft(30);
+      resetBreakCountdown(30);
       playDoubleDing();
       scheduleSpeak(
         getBreakStepSpeechSegments(activeBreakSteps[nextIdx]),
@@ -124,25 +129,18 @@ export default function PeriodicTab({
     } else {
       setIsBreakActive(false);
       setActiveBreakSteps([]);
-      setPeriodicTimeLeft(periodicInterval * 60);
+      resetPeriodicCountdown(periodicInterval * 60);
       speak('休息结束，继续工作吧。', PERIODIC_BREAK_END_AUDIO);
     }
-  }, [
-    activeBreakIdx,
-    activeBreakSteps,
-    periodicInterval,
-    speak,
-    scheduleSpeak,
-    playDoubleDing,
-  ]);
+  }
 
-  const triggerPeriodicBreak = useCallback(() => {
+  function triggerPeriodicBreak() {
     playDoubleDing();
     const toSuggest = shuffledStretches.slice(0, 3);
     setLastSuggested(toSuggest);
     setActiveBreakSteps(toSuggest);
     setActiveBreakIdx(0);
-    setBreakStepTimeLeft(30);
+    resetBreakCountdown(30);
     setIsBreakActive(true);
     setShuffledStretches((prev) => {
       const next = prev.slice(3);
@@ -154,71 +152,7 @@ export default function PeriodicTab({
         audio: PERIODIC_BREAK_START_AUDIO,
       }),
     );
-  }, [shuffledStretches, speakSegments, playDoubleDing]);
-
-  useEffect(() => {
-    if (isPeriodicRunning && !isBreakActive && periodicTimeLeft > 0) {
-      periodicTimerRef.current = setInterval(() => {
-        let shouldTrigger = false;
-        setPeriodicTimeLeft((prev) => {
-          if (prev <= 1) {
-            shouldTrigger = true;
-            return 0;
-          }
-          return prev - 1;
-        });
-        if (shouldTrigger) {
-          triggerPeriodicBreak();
-        }
-      }, 1000);
-    } else if (periodicTimeLeft <= 0 && isPeriodicRunning && !isBreakActive) {
-      // avoid calling setState synchronously inside effect
-      // schedule asynchronously to prevent cascading renders
-      setTimeout(() => triggerPeriodicBreak(), 0);
-    }
-    return () => {
-      if (periodicTimerRef.current) {
-        clearInterval(periodicTimerRef.current);
-      }
-    };
-  }, [
-    isPeriodicRunning,
-    periodicTimeLeft,
-    triggerPeriodicBreak,
-    isBreakActive,
-  ]);
-
-  useEffect(() => {
-    if (isPeriodicRunning && isBreakActive && breakStepTimeLeft > 0) {
-      breakStepTimerRef.current = setInterval(() => {
-        let shouldNext = false;
-        setBreakStepTimeLeft((prev) => {
-          if (prev <= 1) {
-            shouldNext = true;
-            return 0;
-          }
-          return prev - 1;
-        });
-        if (shouldNext) {
-          handleNextBreakStep();
-        }
-      }, 1000);
-    } else if (breakStepTimeLeft <= 0 && isPeriodicRunning && isBreakActive) {
-      // avoid calling setState synchronously inside effect
-      // schedule asynchronously to prevent cascading renders
-      setTimeout(() => handleNextBreakStep(), 0);
-    }
-    return () => {
-      if (breakStepTimerRef.current) {
-        clearInterval(breakStepTimerRef.current);
-      }
-    };
-  }, [
-    isPeriodicRunning,
-    isBreakActive,
-    breakStepTimeLeft,
-    handleNextBreakStep,
-  ]);
+  }
 
   const togglePeriodic = useCallback(() => {
     unlockAudio();
@@ -290,7 +224,7 @@ export default function PeriodicTab({
                 onChange={(e) => {
                   const val = parseInt(e.target.value);
                   setPeriodicInterval(val);
-                  setPeriodicTimeLeft(val * 60);
+                  resetPeriodicCountdown(val * 60);
                 }}
                 className="w-full p-2 bg-gray-50 dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-lg text-sm"
               >

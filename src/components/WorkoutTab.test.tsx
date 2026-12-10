@@ -30,14 +30,6 @@ vi.mock('nosleep.js', () => ({
 }));
 
 // Access the global mocks setup in vitest.setup.ts
-// Backwards-compat: some components switched from title->aria-label. Provide a small
-// compatibility helper so legacy tests using screen.getByTitle continue to work.
-// Avoid using `any` to satisfy @typescript-eslint/no-explicit-any
-type ScreenWithGetByTitle = typeof screen & {
-  getByTitle: (t: string) => HTMLElement;
-};
-(screen as unknown as ScreenWithGetByTitle).getByTitle = (t: string) =>
-  screen.getByRole('button', { name: new RegExp(t) });
 const mockSpeak = window.speechSynthesis.speak as unknown as Mock;
 const mockCancel = window.speechSynthesis.cancel as unknown as Mock;
 const mockFetch = vi.fn();
@@ -743,6 +735,32 @@ describe('WorkoutTab', () => {
     ).toBe(true);
   });
 
+  it('catches up on return from the background without skipping the next exercise', async () => {
+    mockAudioMode = 'play-success';
+    await act(async () => {
+      render(<WorkoutTab />);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /开始/ }));
+    });
+    await finishInitialRecordedSpeech();
+
+    await act(async () => {
+      vi.setSystemTime(Date.now() + 120_000);
+      fireEvent(document, new Event('visibilitychange'));
+    });
+    expect(document.querySelector('.current-step')).toHaveTextContent('肩部时钟');
+
+    await act(async () => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(
+      mockAudioSources.some((source) =>
+        source.endsWith('audio/built-in-plans/yunxi/planA-s1-e2-name.mp3'),
+      ),
+    ).toBe(true);
+  });
+
   it('resets the timer', async () => {
     mockAudioMode = 'play-success';
 
@@ -750,7 +768,7 @@ describe('WorkoutTab', () => {
       render(<WorkoutTab />);
     });
     await act(async () => {
-      fireEvent.click(screen.getByTitle('开始'));
+      fireEvent.click(screen.getByRole('button', { name: /开始/ }));
     });
     await finishInitialRecordedSpeech();
 
@@ -761,7 +779,7 @@ describe('WorkoutTab', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /重置/ }));
     });
-    expect(screen.getByTitle('开始')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /开始/ })).toBeInTheDocument();
   });
 
   it('toggles TTS', async () => {
@@ -776,7 +794,7 @@ describe('WorkoutTab', () => {
     // Now disabled
 
     await act(async () => {
-      fireEvent.click(screen.getByTitle('开始'));
+      fireEvent.click(screen.getByRole('button', { name: /开始/ }));
     });
     expect(mockSpeak).not.toHaveBeenCalled();
   });
@@ -805,7 +823,7 @@ describe('WorkoutTab', () => {
     }
 
     await act(async () => {
-      fireEvent.click(screen.getByTitle('开始'));
+      fireEvent.click(screen.getByRole('button', { name: /开始/ }));
     });
     expect(
       mockAudioSources.some((source) =>
@@ -823,7 +841,7 @@ describe('WorkoutTab', () => {
     });
 
     await act(async () => {
-      fireEvent.click(screen.getByTitle('开始'));
+      fireEvent.click(screen.getByRole('button', { name: /开始/ }));
     });
 
     const firstAudio = mockAudioInstances[0];
@@ -866,7 +884,7 @@ describe('WorkoutTab', () => {
 
     // Start playback and finish initial speech
     await act(async () => {
-      fireEvent.click(screen.getByTitle('开始'));
+      fireEvent.click(screen.getByRole('button', { name: /开始/ }));
     });
     await finishInitialRecordedSpeech();
 
@@ -926,7 +944,7 @@ describe('WorkoutTab', () => {
 
     // Start playback and finish initial speech
     await act(async () => {
-      fireEvent.click(screen.getByTitle('开始'));
+      fireEvent.click(screen.getByRole('button', { name: /开始/ }));
     });
     await finishSpeech();
 
@@ -975,7 +993,7 @@ describe('WorkoutTab', () => {
       fireEvent.change(selects[0], { target: { value: '1' } });
     });
 
-    expect(screen.getByTitle('开始')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /开始/ })).toBeInTheDocument();
   });
 
   it('completes the workout', async () => {
@@ -989,7 +1007,7 @@ describe('WorkoutTab', () => {
     });
 
     await act(async () => {
-      fireEvent.click(screen.getByTitle('开始'));
+      fireEvent.click(screen.getByRole('button', { name: /开始/ }));
     });
 
     // Finish initial speech
@@ -1019,7 +1037,7 @@ describe('WorkoutTab', () => {
     await act(async () => {
       fireEvent.keyDown(window, { code: 'Space' });
     });
-    expect(screen.getByTitle('暂停')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /暂停/ })).toBeInTheDocument();
     expect(mockAudioSources[0]).toMatch(
       /audio\/built-in-plans\/yunxi\/planA-s1\.mp3$/,
     );
@@ -1033,7 +1051,7 @@ describe('WorkoutTab', () => {
     await act(async () => {
       fireEvent.keyDown(window, { code: 'Space' });
     });
-    expect(screen.getByTitle('开始')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /开始/ })).toBeInTheDocument();
 
     // 3. Resume and advance
     await act(async () => {
@@ -1050,7 +1068,7 @@ describe('WorkoutTab', () => {
       fireEvent.keyDown(window, { code: 'Escape' });
     });
     // Should be paused and reset
-    expect(screen.getByTitle('开始')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /开始/ })).toBeInTheDocument();
     // Timer should be reset check?
     // "已用时：0""
     expect(screen.getByText(/已用时：0"/)).toBeInTheDocument();
@@ -1067,7 +1085,7 @@ describe('WorkoutTab', () => {
       });
 
       // Should still be paused (Start button visible), i.e. togglePlay NOT called
-      expect(screen.getByTitle('开始')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /开始/ })).toBeInTheDocument();
     }
   });
 });

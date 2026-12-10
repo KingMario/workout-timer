@@ -9,6 +9,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { useCountdown } from '../hooks/useCountdown';
 import useAudio, { type SpeechSegment } from '../hooks/useAudio';
 import { DEFAULT_PLAN } from '../schemas/default-plan';
 import type { WorkoutPlan } from '../schemas/workout-plan';
@@ -168,13 +169,11 @@ export default function WorkoutTab() {
   );
 
   const [currentIdx, setCurrentIdx] = useState(0);
-  const [timeLeft, setTimeLeft] = useState(0);
   const [isRunning, setIsRunning] = useState(false);
   // use speaking state from audio hook to avoid duplication
   const [ttsEnabled, setTtsEnabled] = useState(true);
   const [isFinished, setIsFinished] = useState(false);
 
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
   const planListRef = useRef<HTMLDivElement | null>(null);
 
   const steps = useMemo(() => {
@@ -214,6 +213,12 @@ export default function WorkoutTab() {
     disableNoSleep,
     isSpeaking,
   } = useAudio(ttsEnabled);
+  const [timeLeft, resetCountdown] = useCountdown(
+    0,
+    isRunning && !isSpeaking,
+    () => handleNextStep(),
+  );
+
 
   useEffect(() => {
     const audioPaths = collectPlanAudioPaths(planSections);
@@ -316,16 +321,16 @@ export default function WorkoutTab() {
     setIsFinished(false);
     setCurrentIdx(0);
     if (stepsRef.current.length > 0) {
-      setTimeLeft(stepsRef.current[0].duration);
+      resetCountdown(stepsRef.current[0].duration);
     }
     cancelAll();
-  }, [cancelAll]);
+  }, [cancelAll, resetCountdown]);
 
   const handleNextStep = useCallback(() => {
     if (currentIdx < steps.length - 1) {
       const nextIdx = currentIdx + 1;
       setCurrentIdx(nextIdx);
-      setTimeLeft(steps[nextIdx].duration);
+      resetCountdown(steps[nextIdx].duration);
       if (isRunning) {
         playDoubleDing();
         if (ttsEnabled) {
@@ -348,6 +353,7 @@ export default function WorkoutTab() {
     ttsEnabled,
     scheduleSpeak,
     scheduleStepSpeech,
+    resetCountdown,
     disableNoSleep,
   ]);
 
@@ -369,21 +375,6 @@ export default function WorkoutTab() {
     handleReset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [planSections]);
-
-  useEffect(() => {
-    if (isRunning && timeLeft > 0 && !isSpeaking) {
-      timerRef.current = setInterval(() => {
-        setTimeLeft((prev) => prev - 1);
-      }, 1000);
-    } else if (timeLeft === 0 && isRunning && !isSpeaking) {
-      handleNextStep();
-    }
-    return () => {
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-      }
-    };
-  }, [isRunning, timeLeft, handleNextStep, isSpeaking]);
 
   useEffect(() => {
     const currentEl = planListRef.current?.querySelector('.current-step');
@@ -470,7 +461,7 @@ export default function WorkoutTab() {
 
   const jumpToStep = async (idx: number) => {
     setCurrentIdx(idx);
-    setTimeLeft(steps[idx].duration);
+    resetCountdown(steps[idx].duration);
     if (isRunning) {
       await unlockAudio();
       speakStep(steps[idx]);

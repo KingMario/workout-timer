@@ -8,9 +8,11 @@ import WorkoutTab from '../components/WorkoutTab';
 
 const DISCLAIMER_AGREED_KEY = 'disclaimerAgreed';
 const DISCLAIMER_AGREED_AT_KEY = 'disclaimerAgreedAt';
+type Mode = 'workout' | 'periodic';
 
 export default function WorkoutTimer() {
-  const [mode, setMode] = useState<'workout' | 'periodic'>('workout');
+  const [mode, setMode] = useState<Mode>('workout');
+  const [focusedMode, setFocusedMode] = useState<Mode | null>(null);
   const [showDisclaimerNotice, setShowDisclaimerNotice] = useState(true);
   const canUseApp = !showDisclaimerNotice;
 
@@ -67,6 +69,36 @@ export default function WorkoutTimer() {
           <div
             role="tablist"
             aria-label="模式选择"
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) {
+                setFocusedMode(null);
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.altKey || event.ctrlKey || event.metaKey) {
+                return;
+              }
+              let nextMode: Mode;
+              switch (event.key) {
+                case 'ArrowLeft':
+                case 'ArrowRight':
+                  nextMode =
+                    (focusedMode ?? mode) === 'workout' ? 'periodic' : 'workout';
+                  break;
+                case 'Home':
+                  nextMode = 'workout';
+                  break;
+                case 'End':
+                  nextMode = 'periodic';
+                  break;
+                default:
+                  return;
+              }
+              event.preventDefault();
+              event.currentTarget
+                .querySelector<HTMLButtonElement>(`#tab-${nextMode}`)
+                ?.focus();
+            }}
             className="flex bg-gray-100 dark:bg-zinc-900 p-1 rounded-lg w-fit"
           >
             <button
@@ -74,7 +106,9 @@ export default function WorkoutTimer() {
               aria-selected={mode === 'workout'}
               aria-controls="tabpanel-workout"
               id="tab-workout"
+              tabIndex={(focusedMode ?? mode) === 'workout' ? 0 : -1}
               disabled={!canUseApp}
+              onFocus={() => setFocusedMode('workout')}
               onClick={() => setMode('workout')}
               className={`px-4 py-1.5 text-sm font-bold rounded-md transition-all ${mode === 'workout' ? 'bg-white dark:bg-zinc-800 shadow-sm text-blue-600 dark:text-blue-400' : 'text-gray-500 hover:text-gray-700 dark:text-gray-400'}`}
             >
@@ -85,7 +119,9 @@ export default function WorkoutTimer() {
               aria-selected={mode === 'periodic'}
               aria-controls="tabpanel-periodic"
               id="tab-periodic"
+              tabIndex={(focusedMode ?? mode) === 'periodic' ? 0 : -1}
               disabled={!canUseApp}
+              onFocus={() => setFocusedMode('periodic')}
               onClick={() => setMode('periodic')}
               className={`px-4 py-1.5 text-sm font-bold rounded-md transition-all ${mode === 'periodic' ? 'bg-white dark:bg-zinc-800 shadow-sm text-green-600 dark:text-green-400' : 'text-gray-500 hover:text-gray-700 dark:text-gray-400'}`}
             >

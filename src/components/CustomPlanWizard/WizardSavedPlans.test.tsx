@@ -48,7 +48,7 @@ describe('WizardSavedPlans', () => {
     render(<WizardSavedPlans {...defaultProps} />);
     const savedPlanCard = screen
       .getByText('My Custom Plan')
-      .closest('div[class*="justify-between"]');
+      .closest<HTMLDivElement>('div[class*="justify-between"]');
     const loadButton = within(savedPlanCard!).getByRole('button', {
       name: /载入/,
     });
@@ -61,7 +61,7 @@ describe('WizardSavedPlans', () => {
     render(<WizardSavedPlans {...defaultProps} />);
     const savedPlanCard = screen
       .getByText('My Custom Plan')
-      .closest('div[class*="justify-between"]');
+      .closest<HTMLDivElement>('div[class*="justify-between"]');
     const deleteButton = within(savedPlanCard!).getByRole('button', {
       name: /删除/,
     });
@@ -90,6 +90,27 @@ describe('WizardSavedPlans', () => {
 
     expect(mockOnRenamePlan).toHaveBeenCalledWith('saved-1', 'New Title');
   });
+
+  it.each([{ isComposing: true }, { keyCode: 229 }])(
+    'keeps editing when Enter confirms an IME candidate (%j)',
+    (composition) => {
+      mockOnRenamePlan.mockClear();
+      render(<WizardSavedPlans {...defaultProps} />);
+      fireEvent.click(screen.getByTitle('重命名'));
+
+      const input = screen.getByDisplayValue('My Custom Plan');
+      fireEvent.change(input, { target: { value: '拉伸计划' } });
+      fireEvent.keyDown(input, { key: 'Enter', ...composition });
+      expect(mockOnRenamePlan).not.toHaveBeenCalled();
+      expect(input).toHaveFocus();
+
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(mockOnRenamePlan).toHaveBeenCalledExactlyOnceWith(
+        'saved-1',
+        '拉伸计划',
+      );
+    },
+  );
 
   it('cancels editing on Escape', () => {
     render(<WizardSavedPlans {...defaultProps} />);

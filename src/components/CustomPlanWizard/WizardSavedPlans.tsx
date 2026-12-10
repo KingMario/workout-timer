@@ -152,10 +152,21 @@ export default function WizardSavedPlans({
                           value={editTitle}
                           onChange={(e) => setEditTitle(e.target.value)}
                           onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              submitRename(plan.id);
+                            if (e.key !== 'Enter' && e.key !== 'Escape') {
+                              return;
                             }
-                            if (e.key === 'Escape') {
+                            // Safari can report the IME confirmation key after compositionend.
+                            if (
+                              e.nativeEvent.isComposing ||
+                              e.nativeEvent.keyCode === 229
+                            ) {
+                              e.stopPropagation();
+                              return;
+                            }
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              submitRename(plan.id);
+                            } else {
                               cancelEditing();
                             }
                           }}
