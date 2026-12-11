@@ -36,6 +36,9 @@ const mockFetch = vi.fn();
 const mockAudioSources: string[] = [];
 const mockDataAudioSources: string[] = [];
 const mockAudioInstances: AudioMock[] = [];
+let mockMusic: AudioMock | undefined;
+const mockMusicSetGain = vi.fn();
+const mockMusicRampGain = vi.fn();
 let mockAudioMode: 'abort' | 'error' | 'play-success' | 'slow-start' = 'error';
 let mockDingStartCount = 0;
 let mockDataAudioPlayCount = 0;
@@ -70,6 +73,11 @@ class AudioContextMock {
   currentTime = 0;
   destination = {};
   resume = vi.fn(() => mockAudioContextResume());
+  createMediaElementSource = vi.fn((audio: AudioMock) => {
+    mockMusic = audio;
+    mockAudioInstances.splice(mockAudioInstances.indexOf(audio), 1);
+    return { connect: vi.fn(), disconnect: vi.fn() };
+  });
   createBuffer = vi.fn(() => ({}));
   createBufferSource = vi.fn(() => ({
     buffer: null,
@@ -90,7 +98,9 @@ class AudioContextMock {
     connect: vi.fn(),
     disconnect: vi.fn(),
     gain: {
-      setValueAtTime: vi.fn(),
+      setValueAtTime: mockMusicSetGain,
+      setTargetAtTime: mockMusicRampGain,
+      cancelScheduledValues: vi.fn(),
       exponentialRampToValueAtTime: vi.fn(),
     },
   }));
@@ -100,6 +110,7 @@ class AudioMock {
   private currentSrc = '';
   currentTime = 0;
   muted = false;
+  loop = false;
   preload = '';
   listeners = new Map<string, () => void>();
   play = vi.fn().mockResolvedValue(undefined);
@@ -145,7 +156,7 @@ class AudioMock {
     this.currentSrc = value;
     if (value.startsWith('data:audio/')) {
       mockDataAudioSources.push(value);
-    } else if (value) {
+    } else if (value && this !== mockMusic) {
       mockAudioSources.push(value);
     }
   }
@@ -189,6 +200,9 @@ describe('WorkoutTab', () => {
     mockAudioSources.length = 0;
     mockDataAudioSources.length = 0;
     mockAudioInstances.length = 0;
+    mockMusic = undefined;
+    mockMusicSetGain.mockClear();
+    mockMusicRampGain.mockClear();
     mockDingStartCount = 0;
     mockDataAudioPlayCount = 0;
     mockAudioMode = 'error';
@@ -274,6 +288,45 @@ describe('WorkoutTab', () => {
       });
     }
   };
+
+  it('ducks looping music during recorded speech and preserves position on pause', async () => {
+    mockAudioMode = 'play-success';
+    vi.stubGlobal('requestIdleCallback', vi.fn());
+    const { unmount } = render(<WorkoutTab />);
+    expect(mockMusic).toBeUndefined();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '开始' }));
+    });
+
+    expect(mockMusic?.src).toMatch(/\/audio\/workout-bgm\.mp3$/);
+    expect(mockMusic?.loop).toBe(true);
+    expect(mockMusic?.play).toHaveBeenCalledTimes(1);
+    expect(mockMusicSetGain).toHaveBeenCalledWith(0.07, 0);
+    await finishInitialRecordedSpeech();
+    expect(mockMusicRampGain).toHaveBeenLastCalledWith(0.07, 0, 0.03);
+    act(() => vi.advanceTimersByTime(500));
+    expect(mockMusicRampGain).toHaveBeenLastCalledWith(0.35, 0, 0.03);
+
+    mockMusic!.currentTime = 12;
+    fireEvent.click(screen.getByRole('button', { name: '暂停' }));
+    expect(mockMusic?.pause).toHaveBeenCalledTimes(1);
+    expect(mockMusic?.currentTime).toBe(12);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '开始' }));
+    });
+    expect(mockMusic?.play).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: '背景音乐' }));
+    expect(mockMusic?.pause).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('button', { name: '暂停' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '背景音乐' }));
+    expect(mockMusic?.play).toHaveBeenCalledTimes(3);
+
+    unmount();
+    expect(mockMusic?.pause).toHaveBeenCalledTimes(3);
+    expect(mockMusic?.src).toBe('');
+  });
 
   it('preloads every MP3 in the active built-in workout plan after render', async () => {
     await act(async () => {
@@ -400,7 +453,9 @@ describe('WorkoutTab', () => {
     });
 
     expect(mockAudioInstances).toHaveLength(0);
-    expect(screen.getByRole('button', { name: /开始/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: '取消启动' }),
+    ).toBeInTheDocument();
 
     resume.resolve();
     await act(async () => {
@@ -410,6 +465,36 @@ describe('WorkoutTab', () => {
 
     expect(mockAudioInstances[0]?.play).toHaveBeenCalled();
     expect(screen.getByRole('button', { name: /暂停/ })).toBeInTheDocument();
+  });
+
+  it('cancels a pending start and ignores its late unlock', async () => {
+    mockAudioMode = 'play-success';
+    mockAudioContextState = 'suspended';
+    const firstUnlock = createDeferred();
+    const secondUnlock = createDeferred();
+    mockAudioContextResume = vi
+      .fn()
+      .mockReturnValueOnce(firstUnlock.promise)
+      .mockReturnValueOnce(secondUnlock.promise);
+    vi.stubGlobal('requestIdleCallback', vi.fn());
+    render(<WorkoutTab />);
+
+    fireEvent.click(screen.getByRole('button', { name: '开始' }));
+    fireEvent.click(screen.getByRole('button', { name: '取消启动' }));
+    expect(mockMusic?.pause).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '开始' }));
+
+    await act(async () => firstUnlock.resolve());
+    expect(
+      screen.getByRole('button', { name: '取消启动' }),
+    ).toBeInTheDocument();
+    expect(
+      mockAudioInstances.every((audio) => !audio.play.mock.calls.length),
+    ).toBe(true);
+
+    await act(async () => secondUnlock.resolve());
+    expect(screen.getByRole('button', { name: '暂停' })).toBeInTheDocument();
+    expect(mockAudioInstances[0]?.play).toHaveBeenCalledTimes(1);
   });
 
   it('uses recorded audio without falling back to browser speech synthesis', async () => {
@@ -487,6 +572,11 @@ describe('WorkoutTab', () => {
 
     expect(mockDataAudioPlayCount).toBeGreaterThan(0);
     expect(mockDingStartCount).toBe(0);
+    expect(mockMusicRampGain).toHaveBeenLastCalledWith(0.07, 0, 0.03);
+    act(() => vi.advanceTimersByTime(499));
+    expect(mockMusicRampGain).toHaveBeenLastCalledWith(0.07, 0, 0.03);
+    act(() => vi.advanceTimersByTime(1));
+    expect(mockMusicRampGain).toHaveBeenLastCalledWith(0.35, 0, 0.03);
   });
 
   it('uses one double-ding HTMLAudio fallback at step transitions on Apple mobile devices', async () => {
@@ -650,6 +740,10 @@ describe('WorkoutTab', () => {
     );
     expect(mockNoSleepEnable).toHaveBeenCalledTimes(1);
     expect(mockNoSleepDisable).not.toHaveBeenCalled();
+    expect(mockMusicRampGain).toHaveBeenLastCalledWith(0.07, 0, 0.03);
+    await finishSpeech();
+    act(() => vi.advanceTimersByTime(500));
+    expect(mockMusicRampGain).toHaveBeenLastCalledWith(0.35, 0, 0.03);
   });
 
   it('renders initial state correctly', async () => {
@@ -749,7 +843,9 @@ describe('WorkoutTab', () => {
       vi.setSystemTime(Date.now() + 120_000);
       fireEvent(document, new Event('visibilitychange'));
     });
-    expect(document.querySelector('.current-step')).toHaveTextContent('肩部时钟');
+    expect(document.querySelector('.current-step')).toHaveTextContent(
+      '肩部时钟',
+    );
 
     await act(async () => {
       vi.advanceTimersByTime(1500);
@@ -1012,6 +1108,7 @@ describe('WorkoutTab', () => {
 
     // Finish initial speech
     await finishSpeech();
+    mockMusic!.currentTime = 12;
 
     // Finish duration (30s)
     await act(async () => {
@@ -1024,6 +1121,8 @@ describe('WorkoutTab', () => {
     });
 
     expect(screen.getByText(/恭喜完成锻炼/)).toBeInTheDocument();
+    expect(mockMusic?.pause).toHaveBeenCalled();
+    expect(mockMusic?.currentTime).toBe(0);
   });
 
   it('supports keyboard shortcuts (Space to toggle, Esc to reset)', async () => {

@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 const ABSOLUTE_URL_PATTERN = /^[a-z][a-z\d+\-.]*:|^\//i;
+const WORKOUT_MUSIC_PATH = 'audio/workout-bgm.mp3';
+const WORKOUT_MUSIC_VOLUME = 0.35;
+const WORKOUT_MUSIC_DUCKED_VOLUME = 0.07;
 const RECORDED_AUDIO_START_TIMEOUT_MS = 8000;
 const DING_FREQUENCY_HZ = 880;
 const DING_DURATION_SECONDS = 0.5;
@@ -279,6 +282,13 @@ const resolveAudioPath = (filePath: string) => {
   return `${window.location.origin}${pathPrefix}/${filePath}`;
 };
 
+const pauseWorkoutMusic = (audio: HTMLAudioElement, reset: boolean) => {
+  audio.pause();
+  if (reset) {
+    audio.currentTime = 0;
+  }
+};
+
 export interface SpeechSegment {
   text: string;
   audio?: string | string[];
@@ -291,13 +301,27 @@ interface SpeechCallbacks {
 
 export function useAudio(ttsEnabled = true) {
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const workoutMusicRef = useRef<{
+    audio: HTMLAudioElement;
+    source: MediaElementAudioSourceNode;
+    gain: GainNode;
+  } | null>(null);
   const speakTimeoutRef = useRef<number | null>(null);
   const dingTimeoutRef = useRef<number | null>(null);
+  const musicCueTimeoutRef = useRef<number | null>(null);
   const endCallbackTimeoutRef = useRef<number | null>(null);
   const recordedAudioRef = useRef<HTMLAudioElement | null>(null);
   const playbackIdRef = useRef(0);
   const currentAudioCancelRef = useRef<(() => void) | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isCuePlaying, setIsCuePlaying] = useState(false);
+
+  const clearMusicCueTimeout = useCallback(() => {
+    if (musicCueTimeoutRef.current !== null) {
+      clearTimeout(musicCueTimeoutRef.current);
+      musicCueTimeoutRef.current = null;
+    }
+  }, []);
 
   const getRecordedAudio = useCallback(() => {
     if (typeof window === 'undefined') {
@@ -393,6 +417,7 @@ export function useAudio(ttsEnabled = true) {
         clearTimeout(dingTimeoutRef.current);
         dingTimeoutRef.current = null;
       }
+      clearMusicCueTimeout();
       if (endCallbackTimeoutRef.current) {
         clearTimeout(endCallbackTimeoutRef.current);
         endCallbackTimeoutRef.current = null;
@@ -404,7 +429,7 @@ export function useAudio(ttsEnabled = true) {
         window.speechSynthesis.cancel();
       }
     };
-  }, [cancelCurrentAudio]);
+  }, [cancelCurrentAudio, clearMusicCueTimeout]);
 
   // Page-close fallback. The unmount cleanup above handles mode-switch
   // (page.tsx mounts tabs conditionally on the active mode). This
@@ -460,6 +485,115 @@ export function useAudio(ttsEnabled = true) {
     getRecordedAudio();
   }, [getRecordedAudio, initAudio]);
 
+  const startWorkoutMusic = useCallback((ducked: boolean) => {
+    const ctx = audioCtxRef.current;
+    if (!ctx || typeof ctx.createMediaElementSource !== 'function') {
+      return;
+    }
+
+    try {
+      if (!workoutMusicRef.current) {
+        const audio = new Audio();
+        audio.loop = true;
+        const source = ctx.createMediaElementSource(audio);
+        const gain = ctx.createGain();
+        source.connect(gain);
+        gain.connect(ctx.destination);
+        audio.src = resolveAudioPath(WORKOUT_MUSIC_PATH);
+        workoutMusicRef.current = { audio, source, gain };
+      }
+
+      const { audio, gain } = workoutMusicRef.current;
+      const isCuePending = musicCueTimeoutRef.current !== null;
+      if (isCuePending) {
+        setIsCuePlaying(true);
+      }
+      gain.gain.cancelScheduledValues(ctx.currentTime);
+      gain.gain.setValueAtTime(
+        ducked || isCuePending
+          ? WORKOUT_MUSIC_DUCKED_VOLUME
+          : WORKOUT_MUSIC_VOLUME,
+        ctx.currentTime,
+      );
+      void audio.play().catch(() => {});
+    } catch {
+      // Music is optional when the browser cannot set up the audio route.
+    }
+  }, []);
+
+  const duckMusicForCue = useCallback(
+    (duration: number) => {
+      clearMusicCueTimeout();
+      if (workoutMusicRef.current) {
+        setIsCuePlaying(true);
+      }
+      musicCueTimeoutRef.current = window.setTimeout(() => {
+        musicCueTimeoutRef.current = null;
+        if (workoutMusicRef.current) {
+          setIsCuePlaying(false);
+        }
+      }, duration * 1000);
+      return musicCueTimeoutRef.current;
+    },
+    [clearMusicCueTimeout],
+  );
+
+  const stopWorkoutMusic = useCallback((reset = false) => {
+    const audio = workoutMusicRef.current?.audio;
+    if (audio) {
+      pauseWorkoutMusic(audio, reset);
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      const music = workoutMusicRef.current;
+      if (music) {
+        music.audio.pause();
+        music.audio.removeAttribute('src');
+        music.audio.load();
+        music.source.disconnect();
+        music.gain.disconnect();
+        workoutMusicRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const ctx = audioCtxRef.current;
+    const gain = workoutMusicRef.current?.gain.gain;
+    if (ctx && gain) {
+      gain.cancelScheduledValues(ctx.currentTime);
+      gain.setTargetAtTime(
+        isSpeaking || isCuePlaying
+          ? WORKOUT_MUSIC_DUCKED_VOLUME
+          : WORKOUT_MUSIC_VOLUME,
+        ctx.currentTime,
+        0.03,
+      );
+    }
+  }, [isCuePlaying, isSpeaking]);
+
+  const playMobileCue = useCallback(
+    async (audio: HTMLAudioElement, count: number) => {
+      const duration =
+        DING_DURATION_SECONDS + (count - 1) * DING_REPEAT_DELAY_SECONDS;
+      const cue = duckMusicForCue(duration + 1);
+      try {
+        await playAppleMobileDing(audio, count);
+        if (cue === musicCueTimeoutRef.current) {
+          duckMusicForCue(duration);
+        }
+      } catch {
+        if (cue === musicCueTimeoutRef.current) {
+          clearMusicCueTimeout();
+          setIsCuePlaying(false);
+        }
+      }
+    },
+    [clearMusicCueTimeout, duckMusicForCue],
+  );
+
   const playDing = useCallback(async () => {
     if (typeof window === 'undefined') {
       return;
@@ -468,7 +602,7 @@ export function useAudio(ttsEnabled = true) {
       if (isAppleMobileDevice()) {
         const audio = getRecordedAudio();
         if (audio) {
-          await playAppleMobileDing(audio);
+          await playMobileCue(audio, 1);
         }
         return;
       }
@@ -495,6 +629,7 @@ export function useAudio(ttsEnabled = true) {
       osc.frequency.setValueAtTime(880, ctx.currentTime);
       gain.gain.setValueAtTime(0.5, ctx.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.00001, ctx.currentTime + 0.5);
+      duckMusicForCue(DING_DURATION_SECONDS);
       osc.start();
       osc.stop(ctx.currentTime + 0.5);
       window.setTimeout(() => {
@@ -508,7 +643,7 @@ export function useAudio(ttsEnabled = true) {
     } catch {
       // ignore
     }
-  }, [getRecordedAudio, initAudio]);
+  }, [duckMusicForCue, getRecordedAudio, initAudio, playMobileCue]);
 
   const tryPlayFile = useCallback(
     async (
@@ -831,7 +966,7 @@ export function useAudio(ttsEnabled = true) {
     if (isAppleMobileDevice()) {
       const audio = getRecordedAudio();
       if (audio) {
-        void playAppleMobileDing(audio, 2);
+        void playMobileCue(audio, 2);
       }
       return;
     }
@@ -840,7 +975,7 @@ export function useAudio(ttsEnabled = true) {
       playDing();
       dingTimeoutRef.current = null;
     }, 300);
-  }, [getRecordedAudio, playDing]);
+  }, [getRecordedAudio, playDing, playMobileCue]);
 
   const cancelAll = useCallback(() => {
     playbackIdRef.current += 1;
@@ -861,7 +996,9 @@ export function useAudio(ttsEnabled = true) {
       window.speechSynthesis.cancel();
     }
     setIsSpeaking(false);
-  }, [cancelCurrentAudio]);
+    clearMusicCueTimeout();
+    setIsCuePlaying(false);
+  }, [cancelCurrentAudio, clearMusicCueTimeout]);
 
   const enableNoSleep = useCallback(() => enableNoSleepModule(), []);
 
@@ -872,6 +1009,8 @@ export function useAudio(ttsEnabled = true) {
   return {
     initAudio,
     unlockAudio,
+    startWorkoutMusic,
+    stopWorkoutMusic,
     cacheRecordedAudio,
     preloadRecordedAudio,
     playDing,

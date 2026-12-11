@@ -14,6 +14,7 @@ const VERSION_INPUTS = [
   'src/hooks/useAudio.ts',
   'src/components/WorkoutTab.tsx',
   'src/components/PeriodicTab.tsx',
+  'public/audio/workout-bgm.mp3',
 ];
 
 const args = new Set(process.argv.slice(2));

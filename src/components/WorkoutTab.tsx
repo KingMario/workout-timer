@@ -9,8 +9,8 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { useCountdown } from '../hooks/useCountdown';
 import useAudio, { type SpeechSegment } from '../hooks/useAudio';
+import { useCountdown } from '../hooks/useCountdown';
 import { DEFAULT_PLAN } from '../schemas/default-plan';
 import type { WorkoutPlan } from '../schemas/workout-plan';
 import { getActivePlan, saveActivePlan } from '../utils/storage';
@@ -170,9 +170,18 @@ export default function WorkoutTab() {
 
   const [currentIdx, setCurrentIdx] = useState(0);
   const [isRunning, setIsRunning] = useState(false);
+  const [isStarting, setIsStarting] = useState(false);
   // use speaking state from audio hook to avoid duplication
   const [ttsEnabled, setTtsEnabled] = useState(true);
+  const [musicEnabled, setMusicEnabled] = useState(true);
   const [isFinished, setIsFinished] = useState(false);
+
+  const pendingStart = useRef<Promise<void> | null>(null);
+  useEffect(() => {
+    return () => {
+      pendingStart.current = null;
+    };
+  }, []);
 
   const planListRef = useRef<HTMLDivElement | null>(null);
 
@@ -203,6 +212,8 @@ export default function WorkoutTab() {
 
   const {
     unlockAudio,
+    startWorkoutMusic,
+    stopWorkoutMusic,
     preloadRecordedAudio,
     cacheRecordedAudio,
     speakSegments,
@@ -218,7 +229,6 @@ export default function WorkoutTab() {
     isRunning && !isSpeaking,
     () => handleNextStep(),
   );
-
 
   useEffect(() => {
     const audioPaths = collectPlanAudioPaths(planSections);
@@ -317,6 +327,9 @@ export default function WorkoutTab() {
   );
 
   const handleReset = useCallback(() => {
+    pendingStart.current = null;
+    setIsStarting(false);
+    stopWorkoutMusic(true);
     setIsRunning(false);
     setIsFinished(false);
     setCurrentIdx(0);
@@ -324,7 +337,7 @@ export default function WorkoutTab() {
       resetCountdown(stepsRef.current[0].duration);
     }
     cancelAll();
-  }, [cancelAll, resetCountdown]);
+  }, [cancelAll, resetCountdown, stopWorkoutMusic]);
 
   const handleNextStep = useCallback(() => {
     if (currentIdx < steps.length - 1) {
@@ -340,6 +353,7 @@ export default function WorkoutTab() {
         }
       }
     } else {
+      stopWorkoutMusic(true);
       playDoubleDing();
       setIsRunning(false);
       setIsFinished(true);
@@ -355,6 +369,7 @@ export default function WorkoutTab() {
     scheduleStepSpeech,
     resetCountdown,
     disableNoSleep,
+    stopWorkoutMusic,
   ]);
 
   useEffect(() => {
@@ -385,11 +400,37 @@ export default function WorkoutTab() {
 
   const togglePlay = useCallback(async () => {
     if (!isRunning) {
+      if (pendingStart.current) {
+        pendingStart.current = null;
+        setIsStarting(false);
+        stopWorkoutMusic();
+        return;
+      }
       if (isFinished) {
         handleReset();
         return;
       }
-      await unlockAudio();
+      const unlocking = unlockAudio();
+      pendingStart.current = unlocking;
+      setIsStarting(true);
+      if (musicEnabled) {
+        startWorkoutMusic(ttsEnabled);
+      }
+      try {
+        await unlocking;
+      } catch {
+        if (pendingStart.current === unlocking) {
+          pendingStart.current = null;
+          setIsStarting(false);
+          stopWorkoutMusic();
+        }
+        return;
+      }
+      if (pendingStart.current !== unlocking) {
+        return;
+      }
+      pendingStart.current = null;
+      setIsStarting(false);
       const audioPaths = collectPlanAudioPaths(planSections);
       if (audioPaths.length > 0) {
         scheduleDuringIdle(() => {
@@ -409,6 +450,7 @@ export default function WorkoutTab() {
         speakSegments(initialSegments);
       }
     } else {
+      stopWorkoutMusic();
       setIsRunning(false);
       void disableNoSleep();
       cancelAll();
@@ -418,6 +460,10 @@ export default function WorkoutTab() {
     isFinished,
     handleReset,
     unlockAudio,
+    musicEnabled,
+    startWorkoutMusic,
+    stopWorkoutMusic,
+    ttsEnabled,
     planSections,
     cacheRecordedAudio,
     getStepSpeechSegments,
@@ -429,6 +475,15 @@ export default function WorkoutTab() {
     disableNoSleep,
     cancelAll,
   ]);
+
+  const toggleMusic = () => {
+    if (musicEnabled) {
+      stopWorkoutMusic();
+    } else if (isRunning || pendingStart.current) {
+      startWorkoutMusic(isRunning ? isSpeaking : ttsEnabled);
+    }
+    setMusicEnabled(!musicEnabled);
+  };
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -648,13 +703,44 @@ export default function WorkoutTab() {
         </button>
 
         <div className="flex items-center gap-4">
+          <button
+            type="button"
+            onClick={toggleMusic}
+            className={`w-10 h-10 grid place-items-center rounded-full ${musicEnabled ? 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30' : 'text-gray-400 bg-gray-100 dark:bg-zinc-800'}`}
+            aria-label="背景音乐"
+            aria-pressed={musicEnabled}
+            title={musicEnabled ? '关闭背景音乐' : '开启背景音乐'}
+          >
+            <svg
+              className="w-5 h-5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M9 18V5l12-2v13" />
+              <ellipse cx="6" cy="18" rx="3" ry="2" />
+              <ellipse cx="18" cy="16" rx="3" ry="2" />
+            </svg>
+          </button>
           <>
             <button
               onClick={() => void togglePlay()}
               className="w-16 h-16 flex items-center justify-center rounded-full bg-blue-600 text-white shadow-lg hover:bg-blue-700 active:scale-95 transition-all"
-              aria-label={isFinished ? '重新开始' : isRunning ? '暂停' : '开始'}
+              aria-label={
+                isStarting
+                  ? '取消启动'
+                  : isFinished
+                    ? '重新开始'
+                    : isRunning
+                      ? '暂停'
+                      : '开始'
+              }
             >
-              {isRunning ? (
+              {isStarting || isRunning ? (
                 <svg
                   className="w-8 h-8"
                   fill="currentColor"
