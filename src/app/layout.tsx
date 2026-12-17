@@ -44,8 +44,12 @@ export const metadata: Metadata = {
     creator: '@Mario',
   },
   icons: {
-    icon: '/favicon.ico',
-    apple: '/apple-touch-icon.png',
+    icon: '/workout-timer/favicon.ico',
+    apple: {
+      url: '/workout-timer/icon-192.png',
+      sizes: '192x192',
+      type: 'image/png',
+    },
   },
 };
 
